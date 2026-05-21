@@ -4,240 +4,244 @@
 #include <windows.h>
 #include <math.h>
 
-using namespace std;
-
-const int MAP_WIDTH  = 80;
+const int MAP_WIDTH = 80;
 const int MAP_HEIGHT = 25;
-
 
 struct Object {
     float x, y;
     float width, height;
     float vertSpeed;
     float horizSpeed;
-    bool  isFlying;
-    char  type;
+    bool isFlying;
+    char type;
 };
 
-struct GameState {
-    char   map[MAP_HEIGHT][MAP_WIDTH + 1];
-    Object mario;
+void initObject(Object *obj, float x, float y, float width, float height, char type) {
+    obj->x = x;
+    obj->y = y;
+    obj->width = width;
+    obj->height = height;
+    obj->vertSpeed = 0.0f;
+    obj->horizSpeed = 0.2f;
+    obj->isFlying = false;
+    obj->type = type;
+}
 
-    Object *bricks;
-    int     brickCount;
+bool isCollision(const Object &first, const Object &second) {
+    return first.x + first.width > second.x &&
+        first.x < second.x + second.width &&
+        first.y + first.height > second.y &&
+        first.y < second.y + second.height;
+}
 
-    Object *moving;
-    int     movingCount;
+bool isPositionOnMap(int x, int y) {
+    return x >= 0 && x < MAP_WIDTH && y >= 0 && y < MAP_HEIGHT;
+}
 
-    int level;
-    int maxLevel;
-    int score;
-};
-
-
-void ClearMap(GameState &gs) {
+void clearMap(char map[][MAP_WIDTH + 1]) {
     for (int row = 0; row < MAP_HEIGHT; row++) {
-        memset(gs.map[row], ' ', MAP_WIDTH);
-        gs.map[row][MAP_WIDTH] = '\0';
+        memset(map[row], ' ', MAP_WIDTH);
+        map[row][MAP_WIDTH] = '\0';
     }
 }
 
-void ShowMap(const GameState &gs) {
-    for (int row = 0; row < MAP_HEIGHT; row++)
-        cout << gs.map[row] << '\n';
+void showMap(const char map[][MAP_WIDTH + 1]) {
+    for (int row = 0; row < MAP_HEIGHT; row++) {
+        std::cout << map[row] << '\n';
+    }
 }
 
-void PutObjectOnMap(GameState &gs, const Object &obj) {
-    int ix = (int)round(obj.x);
-    int iy = (int)round(obj.y);
-    int iw = (int)round(obj.width);
-    int ih = (int)round(obj.height);
+void putObjectOnMap(char map[][MAP_WIDTH + 1], const Object &obj) {
+    int x = (int)round(obj.x);
+    int y = (int)round(obj.y);
+    int width = (int)round(obj.width);
+    int height = (int)round(obj.height);
 
-    for (int i = ix; i < ix + iw; i++)
-        for (int j = iy; j < iy + ih; j++)
-            if (i >= 0 && i < MAP_WIDTH && j >= 0 && j < MAP_HEIGHT)
-                gs.map[j][i] = obj.type;
+    for (int i = x; i < x + width; i++) {
+        for (int j = y; j < y + height; j++) {
+            if (isPositionOnMap(i, j)) {
+                map[j][i] = obj.type;
+            }
+        }
+    }
 }
 
-void PutScoreOnMap(GameState &gs) {
-    char buf[32];
-    sprintf(buf, "Score: %d", gs.score);
-    int len = (int)strlen(buf);
-    for (int i = 0; i < len; i++)
-        gs.map[1][i + 5] = buf[i];
+void putScoreOnMap(char map[][MAP_WIDTH + 1], int score) {
+    char text[32];
+    sprintf(text, "Score: %d", score);
+
+    int length = (int)strlen(text);
+    for (int i = 0; i < length; i++) {
+        map[1][i + 5] = text[i];
+    }
 }
 
-
-void SetCursor(int x, int y) {
-    COORD coord = { (SHORT)x, (SHORT)y };
+void setCursor(int x, int y) {
+    COORD coord;
+    coord.X = (SHORT)x;
+    coord.Y = (SHORT)y;
     SetConsoleCursorPosition(GetStdHandle(STD_OUTPUT_HANDLE), coord);
 }
 
-
-void InitObject(Object *obj, float x, float y,
-                float w, float h, char type) {
-    obj->x          = x;
-    obj->y          = y;
-    obj->width      = w;
-    obj->height     = h;
-    obj->vertSpeed  = 0.0f;
-    obj->horizSpeed = 0.2f;
-    obj->isFlying   = false;
-    obj->type       = type;
+Object *addBrick(Object *&bricks, int &brickCount) {
+    brickCount++;
+    bricks = (Object*)realloc(bricks, sizeof(Object) * brickCount);
+    return bricks + brickCount - 1;
 }
 
-bool IsCollision(const Object &a, const Object &b) {
-    return (a.x + a.width)  > b.x  &&  a.x < (b.x + b.width) &&
-           (a.y + a.height) > b.y  &&  a.y < (b.y + b.height);
+Object *addMoving(Object *&moving, int &movingCount) {
+    movingCount++;
+    moving = (Object*)realloc(moving, sizeof(Object) * movingCount);
+    return moving + movingCount - 1;
 }
 
-
-Object *AddBrick(GameState &gs) {
-    gs.brickCount++;
-    gs.bricks = (Object*)realloc(gs.bricks, sizeof(Object) * gs.brickCount);
-    return gs.bricks + gs.brickCount - 1;
+void deleteMoving(Object *&moving, int &movingCount, int index) {
+    movingCount--;
+    moving[index] = moving[movingCount];
+    moving = (Object*)realloc(moving, sizeof(Object) * movingCount);
 }
 
-Object *AddMoving(GameState &gs) {
-    gs.movingCount++;
-    gs.moving = (Object*)realloc(gs.moving, sizeof(Object) * gs.movingCount);
-    return gs.moving + gs.movingCount - 1;
-}
-
-void DeleteMoving(GameState &gs, int i) {
-    gs.movingCount--;
-    gs.moving[i] = gs.moving[gs.movingCount];
-    gs.moving = (Object*)realloc(gs.moving, sizeof(Object) * gs.movingCount);
-}
-
-
-void CreateLevel(GameState &gs, int lvl);
-
-void PlayerDead(GameState &gs) {
-    system("color 4F");
-    Sleep(500);
-    CreateLevel(gs, gs.level);
-}
-
-void CreateLevel(GameState &gs, int lvl) {
+void createLevel(Object &mario, Object *&bricks, int &brickCount, Object *&moving,
+    int &movingCount, int &level, int &score, int &maxLevel, int targetLevel) {
     system("color 9F");
 
-    gs.brickCount = 0;
-    gs.bricks     = (Object*)realloc(gs.bricks, 0);
-    gs.movingCount = 0;
-    gs.moving     = (Object*)realloc(gs.moving, 0);
+    brickCount = 0;
+    bricks = (Object*)realloc(bricks, 0);
 
-    gs.score = 0;
-    gs.level = lvl;
-    gs.maxLevel = 3;
+    movingCount = 0;
+    moving = (Object*)realloc(moving, 0);
 
-    InitObject(&gs.mario, 39, 10, 3, 3, '@');
+    initObject(&mario, 39, 10, 3, 3, '@');
+    score = 0;
+    level = targetLevel;
+    maxLevel = 3;
 
-    if (lvl == 1) {
-        InitObject(AddBrick(gs),  20, 20, 40,  5, '#');
-        InitObject(AddBrick(gs),  30, 10,  5,  3, '?');
-        InitObject(AddBrick(gs),  50, 10,  5,  3, '?');
-        InitObject(AddBrick(gs),  60, 15, 40, 10, '#');
-        InitObject(AddBrick(gs),  60,  5, 10,  3, '-');
-        InitObject(AddBrick(gs),  70,  5,  5,  3, '?');
-        InitObject(AddBrick(gs),  75,  5,  5,  3, '-');
-        InitObject(AddBrick(gs),  80,  5,  5,  3, '?');
-        InitObject(AddBrick(gs),  85,  5, 10,  3, '?');
-        InitObject(AddBrick(gs), 100, 20, 20,  5, '#');
-        InitObject(AddBrick(gs), 120, 15, 10, 10, '#');
-        InitObject(AddBrick(gs), 150, 20, 40,  5, '#');
-        InitObject(AddBrick(gs), 210, 15, 10, 10, '+');
+    if (targetLevel == 1) {
+        initObject(addBrick(bricks, brickCount), 20, 20, 40, 5, '#');
+        initObject(addBrick(bricks, brickCount), 30, 10, 5, 3, '?');
+        initObject(addBrick(bricks, brickCount), 50, 10, 5, 3, '?');
+        initObject(addBrick(bricks, brickCount), 60, 15, 40, 10, '#');
+        initObject(addBrick(bricks, brickCount), 60, 5, 10, 3, '-');
+        initObject(addBrick(bricks, brickCount), 70, 5, 5, 3, '?');
+        initObject(addBrick(bricks, brickCount), 75, 5, 5, 3, '-');
+        initObject(addBrick(bricks, brickCount), 80, 5, 5, 3, '?');
+        initObject(addBrick(bricks, brickCount), 85, 5, 10, 3, '?');
+        initObject(addBrick(bricks, brickCount), 100, 20, 20, 5, '#');
+        initObject(addBrick(bricks, brickCount), 120, 15, 10, 10, '#');
+        initObject(addBrick(bricks, brickCount), 150, 20, 40, 5, '#');
+        initObject(addBrick(bricks, brickCount), 210, 15, 10, 10, '+');
 
-        InitObject(AddMoving(gs),  25, 10, 3, 2, 'o');
-        InitObject(AddMoving(gs),  80, 10, 3, 2, 'o');
+        initObject(addMoving(moving, movingCount), 25, 10, 3, 2, 'o');
+        initObject(addMoving(moving, movingCount), 80, 10, 3, 2, 'o');
     }
 
-    if (lvl == 2) {
-        InitObject(AddBrick(gs),  20, 20, 40,  5, '#');
-        InitObject(AddBrick(gs),  60, 15, 10, 10, '#');
-        InitObject(AddBrick(gs),  80, 20, 20,  5, '#');
-        InitObject(AddBrick(gs), 120, 15, 10, 10, '#');
-        InitObject(AddBrick(gs), 150, 20, 40,  5, '#');
-        InitObject(AddBrick(gs), 210, 15, 10, 10, '+');
+    if (targetLevel == 2) {
+        initObject(addBrick(bricks, brickCount), 20, 20, 40, 5, '#');
+        initObject(addBrick(bricks, brickCount), 60, 15, 10, 10, '#');
+        initObject(addBrick(bricks, brickCount), 80, 20, 20, 5, '#');
+        initObject(addBrick(bricks, brickCount), 120, 15, 10, 10, '#');
+        initObject(addBrick(bricks, brickCount), 150, 20, 40, 5, '#');
+        initObject(addBrick(bricks, brickCount), 210, 15, 10, 10, '+');
 
-        InitObject(AddMoving(gs),  25, 10, 3, 2, 'o');
-        InitObject(AddMoving(gs),  80, 10, 3, 2, 'o');
-        InitObject(AddMoving(gs),  65, 10, 3, 2, 'o');
-        InitObject(AddMoving(gs), 120, 10, 3, 2, 'o');
-        InitObject(AddMoving(gs), 160, 10, 3, 2, 'o');
-        InitObject(AddMoving(gs), 175, 10, 3, 2, 'o');
+        initObject(addMoving(moving, movingCount), 25, 10, 3, 2, 'o');
+        initObject(addMoving(moving, movingCount), 80, 10, 3, 2, 'o');
+        initObject(addMoving(moving, movingCount), 65, 10, 3, 2, 'o');
+        initObject(addMoving(moving, movingCount), 120, 10, 3, 2, 'o');
+        initObject(addMoving(moving, movingCount), 160, 10, 3, 2, 'o');
+        initObject(addMoving(moving, movingCount), 175, 10, 3, 2, 'o');
     }
 
-    if (lvl == 3) {
-        InitObject(AddBrick(gs),  20, 20, 40,  5, '#');
-        InitObject(AddBrick(gs),  80, 20, 15,  5, '#');
-        InitObject(AddBrick(gs), 120, 15, 15, 10, '#');
-        InitObject(AddBrick(gs), 160, 10, 15, 15, '+');
+    if (targetLevel == 3) {
+        initObject(addBrick(bricks, brickCount), 20, 20, 40, 5, '#');
+        initObject(addBrick(bricks, brickCount), 80, 20, 15, 5, '#');
+        initObject(addBrick(bricks, brickCount), 120, 15, 15, 10, '#');
+        initObject(addBrick(bricks, brickCount), 160, 10, 15, 15, '+');
 
-        InitObject(AddMoving(gs),  25, 10, 3, 2, 'o');
-        InitObject(AddMoving(gs),  50, 10, 3, 2, 'o');
-        InitObject(AddMoving(gs),  80, 10, 3, 2, 'o');
-        InitObject(AddMoving(gs),  90, 10, 3, 2, 'o');
-        InitObject(AddMoving(gs), 120, 10, 3, 2, 'o');
-        InitObject(AddMoving(gs), 130, 10, 3, 2, 'o');
+        initObject(addMoving(moving, movingCount), 25, 10, 3, 2, 'o');
+        initObject(addMoving(moving, movingCount), 50, 10, 3, 2, 'o');
+        initObject(addMoving(moving, movingCount), 80, 10, 3, 2, 'o');
+        initObject(addMoving(moving, movingCount), 90, 10, 3, 2, 'o');
+        initObject(addMoving(moving, movingCount), 120, 10, 3, 2, 'o');
+        initObject(addMoving(moving, movingCount), 130, 10, 3, 2, 'o');
     }
 }
 
-bool VertMoveObject(GameState &gs, Object *obj) {
-    obj->isFlying   = true;
+void playerDead(Object &mario, Object *&bricks, int &brickCount, Object *&moving,
+    int &movingCount, int &level, int &score, int &maxLevel) {
+    system("color 4F");
+    Sleep(500);
+    createLevel(mario, bricks, brickCount, moving, movingCount, level, score, maxLevel, level);
+}
+
+void moveObjectVertically(Object &mario, Object *&bricks, int &brickCount,
+    Object *&moving, int &movingCount, int &level, int &score, int &maxLevel, Object *obj) {
+    obj->isFlying = true;
     obj->vertSpeed += 0.05f;
-    obj->y         += obj->vertSpeed;
+    obj->y += obj->vertSpeed;
 
-    for (int i = 0; i < gs.brickCount; i++) {
-        if (!IsCollision(*obj, gs.bricks[i]))
+    for (int i = 0; i < brickCount; i++) {
+        if (!isCollision(*obj, bricks[i])) {
             continue;
+        }
 
-        if (obj->vertSpeed > 0)
+        if (obj->vertSpeed > 0) {
             obj->isFlying = false;
+        }
 
-        if (gs.bricks[i].type == '?' && obj->vertSpeed < 0 && obj == &gs.mario) {
-            gs.bricks[i].type = '-';
-            Object *coin = AddMoving(gs);
-            InitObject(coin, gs.bricks[i].x, gs.bricks[i].y - 3, 3, 2, '$');
+        if (bricks[i].type == '?' && obj->vertSpeed < 0 && obj == &mario) {
+            bricks[i].type = '-';
+            Object *coin = addMoving(moving, movingCount);
+            initObject(coin, bricks[i].x, bricks[i].y - 3, 3, 2, '$');
             coin->vertSpeed = -0.7f;
         }
 
-        obj->y        -= obj->vertSpeed;
-        obj->vertSpeed = 0;
+        obj->y -= obj->vertSpeed;
+        obj->vertSpeed = 0.0f;
 
-        if (gs.bricks[i].type == '+') {
-            gs.level++;
-            if (gs.level > gs.maxLevel) gs.level = 1;
+        if (bricks[i].type == '+') {
+            level++;
+            if (level > maxLevel) {
+                level = 1;
+            }
+
             system("color 2F");
             Sleep(500);
-            CreateLevel(gs, gs.level);
-            return false;
+            createLevel(mario, bricks, brickCount, moving, movingCount, level, score, maxLevel, level);
         }
+
         break;
     }
-    return false;
 }
 
-void ScrollMap(GameState &gs, float dx) {
-    gs.mario.x -= dx;
-    for (int i = 0; i < gs.brickCount; i++) {
-        if (IsCollision(gs.mario, gs.bricks[i])) {
-            gs.mario.x += dx;
+void scrollMap(Object &mario, Object *bricks, int brickCount,
+    Object *moving, int movingCount, float dx) {
+    mario.x -= dx;
+
+    for (int i = 0; i < brickCount; i++) {
+        if (isCollision(mario, bricks[i])) {
+            mario.x += dx;
             return;
         }
     }
-    gs.mario.x += dx;
 
-    for (int i = 0; i < gs.brickCount;  i++) gs.bricks[i].x  += dx;
-    for (int i = 0; i < gs.movingCount; i++) gs.moving[i].x  += dx;
+    mario.x += dx;
+
+    for (int i = 0; i < brickCount; i++) {
+        bricks[i].x += dx;
+    }
+
+    for (int i = 0; i < movingCount; i++) {
+        moving[i].x += dx;
+    }
 }
 
-void HorizMoveObject(GameState &gs, Object *obj) {
+void moveObjectHorizontally(Object &mario, Object *&bricks, int &brickCount,
+    Object *&moving, int &movingCount, int &level, int &score, int &maxLevel, Object *obj) {
     obj->x += obj->horizSpeed;
 
-    for (int i = 0; i < gs.brickCount; i++) {
-        if (IsCollision(*obj, gs.bricks[i])) {
-            obj->x         -= obj->horizSpeed;
+    for (int i = 0; i < brickCount; i++) {
+        if (isCollision(*obj, bricks[i])) {
+            obj->x -= obj->horizSpeed;
             obj->horizSpeed = -obj->horizSpeed;
             return;
         }
@@ -245,84 +249,119 @@ void HorizMoveObject(GameState &gs, Object *obj) {
 
     if (obj->type == 'o') {
         Object tmp = *obj;
-        VertMoveObject(gs, &tmp);
+        moveObjectVertically(mario, bricks, brickCount, moving, movingCount,
+            level, score, maxLevel, &tmp);
+
         if (tmp.isFlying) {
-            obj->x         -= obj->horizSpeed;
+            obj->x -= obj->horizSpeed;
             obj->horizSpeed = -obj->horizSpeed;
         }
     }
 }
 
-void MarioCollision(GameState &gs) {
-    for (int i = 0; i < gs.movingCount; i++) {
-        if (!IsCollision(gs.mario, gs.moving[i]))
-            continue;
-
-        if (gs.moving[i].type == 'o') {
-            bool stomped = gs.mario.isFlying
-                        && gs.mario.vertSpeed > 0
-                        && gs.mario.y + gs.mario.height < gs.moving[i].y + gs.moving[i].height * 0.5f;
-            if (stomped) {
-                gs.score += 50;
-                DeleteMoving(gs, i);
-                i--;
-            } else {
-                PlayerDead(gs);
-            }
+void handleMarioCollision(Object &mario, Object *&bricks, int &brickCount,
+    Object *&moving, int &movingCount, int &level, int &score, int &maxLevel) {
+    for (int i = 0; i < movingCount; i++) {
+        if (!isCollision(mario, moving[i])) {
             continue;
         }
 
-        if (gs.moving[i].type == '$') {
-            gs.score += 100;
-            DeleteMoving(gs, i);
+        if (moving[i].type == 'o') {
+            bool stomped = mario.isFlying &&
+                mario.vertSpeed > 0 &&
+                mario.y + mario.height < moving[i].y + moving[i].height * 0.5f;
+
+            if (stomped) {
+                score += 50;
+                deleteMoving(moving, movingCount, i);
+                i--;
+            } else {
+                playerDead(mario, bricks, brickCount, moving, movingCount,
+                    level, score, maxLevel);
+            }
+
+            continue;
+        }
+
+        if (moving[i].type == '$') {
+            score += 100;
+            deleteMoving(moving, movingCount, i);
             i--;
         }
     }
 }
 
-
 int main() {
-    GameState gs = {};
-    gs.level = 1;
-    CreateLevel(gs, gs.level);
+    char map[MAP_HEIGHT][MAP_WIDTH + 1];
+    Object mario;
+
+    Object *bricks = nullptr;
+    int brickCount = 0;
+
+    Object *moving = nullptr;
+    int movingCount = 0;
+
+    int level = 1;
+    int score = 0;
+    int maxLevel = 3;
+
+    createLevel(mario, bricks, brickCount, moving, movingCount, level, score, maxLevel, level);
 
     while (GetKeyState(VK_ESCAPE) >= 0) {
-        ClearMap(gs);
+        clearMap(map);
 
-        if (!gs.mario.isFlying && GetKeyState(VK_SPACE) < 0)
-            gs.mario.vertSpeed = -1.0f;
-        if (GetKeyState('A') < 0) ScrollMap(gs,  1.0f);
-        if (GetKeyState('D') < 0) ScrollMap(gs, -1.0f);
+        if (!mario.isFlying && GetKeyState(VK_SPACE) < 0) {
+            mario.vertSpeed = -1.0f;
+        }
 
-        if (gs.mario.y > MAP_HEIGHT)
-            PlayerDead(gs);
+        if (GetKeyState('A') < 0) {
+            scrollMap(mario, bricks, brickCount, moving, movingCount, 1.0f);
+        }
 
-        VertMoveObject(gs, &gs.mario);
-        MarioCollision(gs);
+        if (GetKeyState('D') < 0) {
+            scrollMap(mario, bricks, brickCount, moving, movingCount, -1.0f);
+        }
 
-        for (int i = 0; i < gs.movingCount; i++) {
-            VertMoveObject(gs, &gs.moving[i]);
-            HorizMoveObject(gs, &gs.moving[i]);
-            if (gs.moving[i].y > MAP_HEIGHT) {
-                DeleteMoving(gs, i);
+        if (mario.y > MAP_HEIGHT) {
+            playerDead(mario, bricks, brickCount, moving, movingCount, level, score, maxLevel);
+        }
+
+        moveObjectVertically(mario, bricks, brickCount, moving, movingCount,
+            level, score, maxLevel, &mario);
+
+        handleMarioCollision(mario, bricks, brickCount, moving, movingCount,
+            level, score, maxLevel);
+
+        for (int i = 0; i < movingCount; i++) {
+            moveObjectVertically(mario, bricks, brickCount, moving, movingCount,
+                level, score, maxLevel, &moving[i]);
+
+            moveObjectHorizontally(mario, bricks, brickCount, moving, movingCount,
+                level, score, maxLevel, &moving[i]);
+
+            if (moving[i].y > MAP_HEIGHT) {
+                deleteMoving(moving, movingCount, i);
                 i--;
                 continue;
             }
-            PutObjectOnMap(gs, gs.moving[i]);
+
+            putObjectOnMap(map, moving[i]);
         }
 
-        for (int i = 0; i < gs.brickCount; i++)
-            PutObjectOnMap(gs, gs.bricks[i]);
-        PutObjectOnMap(gs, gs.mario);
-        PutScoreOnMap(gs);
+        for (int i = 0; i < brickCount; i++) {
+            putObjectOnMap(map, bricks[i]);
+        }
 
-        SetCursor(0, 0);
-        ShowMap(gs);
+        putObjectOnMap(map, mario);
+        putScoreOnMap(map, score);
+
+        setCursor(0, 0);
+        showMap(map);
 
         Sleep(10);
     }
 
     int a;
-    cin >> a;
+    std::cin >> a;
     return 0;
 }
