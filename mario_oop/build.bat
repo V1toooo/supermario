@@ -1,0 +1,1 @@
+g++ main.cpp game.cpp level.cpp show.cpp object.cpp mario.cpp -o mario.exe
